@@ -40,59 +40,21 @@ type KVServer struct {
 	mu  sync.Mutex
 }
 
-// TODO
-func (server *KVServer) ForwardPut(args *PutArgs, reply *PutReply) error {
-	fmt.Println("Starting ForwardPut in ", server.id)
-	fmt.Print("Putting key: ", args.Key, " value: ", args.Value)
-	// Handles duplicates
-	server.mu.Lock()
-	defer server.mu.Unlock()
-	tracker, ok := server.seq[args.Id]
-	if ok && tracker.SeqNumber == args.Seq {
-		print("Duplicate request\n")
-		reply.PreviousValue = tracker.LastResp
-	} else {
-		if args.DoHash {
-			oldValue, ok := server.mp[args.Key]
-			if !ok {
-				oldValue = ""
-			}
-			h := hash(oldValue + args.Value)
-			server.mp[args.Key] = strconv.Itoa(int(h))
-			reply.PreviousValue = oldValue
-
-		} else {
-			server.mp[args.Key] = args.Value
-		}
-		tracker.SeqNumber = args.Seq
-		tracker.LastResp = reply.PreviousValue
-		server.seq[args.Id] = tracker
-	}
-	reply.Err = OK
-	fmt.Println("map after update:")
-	fmt.Println(server.mp)
-	fmt.Println("Ending ForwardPut")
-	return nil
-}
-
 func (server *KVServer) Put(args *PutArgs, reply *PutReply) error {
-	fmt.Println("Starting Put in ", server.id)
-	fmt.Println("Putting key: ", args.Key, " value: ", args.Value)
 	// TODO: Your code here.
-	// Backup rejects a direct client request!
+	DPrintf("Starting Put in %v\n", server.id)
+	DPrintf("Putting key: %v value: %v\n", args.Key, args.Value)
+
+	// Exclusive access to map & seq
 	server.mu.Lock()
 	defer server.mu.Unlock()
-	if server.id != server.view.Primary {
-		fmt.Println("Wrong server")
-		// server.view, _ = server.monitorClnt.Get() //FIXME
-		reply.Err = ErrWrongServer
-		return nil
-	}
+
 	// Handles duplicates
 	tracker, ok := server.seq[args.Id]
 	if ok && tracker.SeqNumber == args.Seq {
 		reply.PreviousValue = tracker.LastResp
-		fmt.Println("Duplicate request")
+		reply.Err = OK
+		DPrintf("Duplicate request\n")
 	} else {
 		// Not duplicate - Normal Response
 		if args.DoHash {
@@ -103,99 +65,87 @@ func (server *KVServer) Put(args *PutArgs, reply *PutReply) error {
 			h := hash(oldValue + args.Value)
 			server.mp[args.Key] = strconv.Itoa(int(h))
 			reply.PreviousValue = oldValue
-
 		} else {
 			server.mp[args.Key] = args.Value
+		}
+		// Forward request to Backup
+		replyBackup := &PutReply{}
+		DPrintf("Connecting to Backup\n")
+		for server.id == server.view.Primary &&
+			server.view.Backup != "" &&
+			!call(server.view.Backup, "KVServer.Put", args, replyBackup) &&
+			replyBackup.Err != OK {
+
+			time.Sleep(sysmonitor.PingInterval)
+			server.view, _ = server.monitorClnt.Get()
+
+			DPrintf("Retrying to connect to Backup\n")
 		}
 		tracker.SeqNumber = args.Seq
 		tracker.LastResp = reply.PreviousValue
 		server.seq[args.Id] = tracker
+		reply.Err = OK
 	}
-	// ForwardPut request to Backup
-	replyBackup := &PutReply{}
-	fmt.Println("Connecting to Backup")
-	for server.view.Backup != "" && !call(server.view.Backup, "KVServer.ForwardPut", args, replyBackup) && replyBackup.Err != OK {
-		time.Sleep(sysmonitor.PingInterval)
-		server.view, _ = server.monitorClnt.Get()
-		fmt.Println("Retrying to connect to Backup")
-	}
-	fmt.Println("map after update:")
-	fmt.Println(server.mp)
-	fmt.Println("Ending Put")
-	reply.Err = OK
-	return nil
-}
 
-// TODO
-func (server *KVServer) ForwardGet(args *GetArgs, reply *GetReply) error {
-	fmt.Println("Starting ForwardGet in", server.id)
-	fmt.Println("Getting args.Key: ", args.Key)
+	DPrintf("Map after update: %v\n", server.mp)
+	DPrintf("Ending Put in %v\n", server.id)
 
-	server.mu.Lock()
-	defer server.mu.Unlock()
-	tracker, ok := server.seq[args.Id]
-	if ok && tracker.SeqNumber == args.Seq {
-		reply.Value = tracker.LastResp
-
-		fmt.Println("Duplicate request")
-	} else {
-		value, ok := server.mp[args.Key]
-		if !ok {
-			value = ""
-		}
-		tracker.SeqNumber = args.Seq
-		tracker.LastResp = value
-		server.seq[args.Id] = tracker
-		reply.Value = value
-	}
-	reply.Err = OK
-	fmt.Println("reply.Value: ", reply.Value)
-	fmt.Println("Ending ForwardGet")
 	return nil
 }
 
 func (server *KVServer) Get(args *GetArgs, reply *GetReply) error {
-	fmt.Println("Starting Get in ", server.id)
-	fmt.Println("Getting args.Key: ", args.Key)
 	// TODO: Your code here.
-	server.view, _ = server.monitorClnt.Get()
+
+	DPrintf("Starting Get in %v\n", server.id)
+	DPrintf("Getting key: %v\n", args.Key)
+
+	// Backup rejects a direct client request!
 	if server.id != server.view.Primary {
 		server.view, _ = server.monitorClnt.Get()
 		reply.Err = ErrWrongServer
-		fmt.Println("Wrong server")
+
+		DPrintf("Wrong server\n")
 		return nil
 	}
+
+	// Exclusive access to map & seq
 	server.mu.Lock()
 	defer server.mu.Unlock()
+
+	// Handles duplicates
 	tracker, ok := server.seq[args.Id]
 	if ok && tracker.SeqNumber == args.Seq {
 		reply.Value = tracker.LastResp
 		reply.Err = OK
-		fmt.Println("Duplicate request")
-		return nil
-	}
-	reply.Err = OK
-	value, ok := server.mp[args.Key]
-	if !ok {
-		value = ""
-		reply.Err = ErrNoKey
-	}
-	tracker.SeqNumber = args.Seq
-	tracker.LastResp = value
-	server.seq[args.Id] = tracker
-	fmt.Println("Connecting to Backup")
-	// ForwardGet request to Backup
-	replyBackup := &GetReply{}
-	for server.view.Backup != "" && !call(server.view.Backup, "KVServer.ForwardGet", args, replyBackup) && replyBackup.Err != OK {
-		server.view, _ = server.monitorClnt.Get()
-		time.Sleep(sysmonitor.PingInterval)
-		server.view, _ = server.monitorClnt.Get()
-		fmt.Println("Retrying to connect to Backup")
-	}
-	reply.Value = value
-	fmt.Println("reply.Value: ", reply.Value)
-	fmt.Println("Ending Get")
+		DPrintf("Duplicate request\n")
+	} else {
+		// Not duplicate - Normal Response
+		value, ok := server.mp[args.Key]
+		if !ok {
+			value = ""
+			reply.Err = ErrNoKey
+		}
+		tracker.SeqNumber = args.Seq
+		tracker.LastResp = value
+		server.seq[args.Id] = tracker
 
+		// Forward request to Backup
+		replyBackup := &GetReply{}
+		for server.id == server.view.Primary &&
+			server.view.Backup != "" &&
+			!call(server.view.Backup, "KVServer.Get", args, replyBackup) &&
+			replyBackup.Err != OK {
+
+			server.view, _ = server.monitorClnt.Get()
+			time.Sleep(sysmonitor.PingInterval)
+
+			DPrintf("Retrying to connect to Backup\n")
+		}
+		reply.Value = value
+	}
+
+	DPrintf("reply.Value: %v\n", reply.Value)
+	DPrintf("Ending Get in %v\n", server.id)
 	return nil
 }
 
@@ -203,12 +153,17 @@ func (server *KVServer) Get(args *GetArgs, reply *GetReply) error {
 func (server *KVServer) Transfer(args *TransferArgs, reply *TransferReply) error {
 	view, _ := server.monitorClnt.Get()
 	server.view = view
-	fmt.Println("Starting Transfer")
+
+	DPrintf("Starting Transfer in %v\n", server.id)
+
+	// Exclusive access to map & seq
 	server.mu.Lock()
 	defer server.mu.Unlock()
+	// Update map & seq
 	server.mp = args.Mp
 	server.seq = args.Seq
-	fmt.Println("Finished Transfer")
+
+	DPrintf("Ending Transfer in %v\n", server.id)
 	return nil
 }
 
@@ -222,19 +177,21 @@ func (server *KVServer) tick() {
 	if err != nil {
 		log.Fatal(err)
 	}
-	fmt.Println("Starting tick")
-	fmt.Println("old view: ", server.view)
-	fmt.Println("new view: ", view)
-	fmt.Println("server id: ", server.id)
+
+	DPrintf("Starting tick in %v\n", server.id)
+	DPrintf("Old view: %v\n", server.view)
+	DPrintf("New view: %v\n", view)
+
 	if view.Viewnum != server.view.Viewnum && server.id == view.Primary && view.Backup != "" {
-		fmt.Println("Transferring data to Backup")
+		DPrintf("Transferring data to Backup\n")
 		args := &TransferArgs{}
 		args.Mp = server.mp
 		args.Seq = server.seq
 		call(view.Backup, "KVServer.Transfer", args, nil)
 	}
 	server.view = view
-	fmt.Println("Ending tick")
+
+	DPrintf("Ending tick in %v\n", server.id)
 }
 
 // tell the server to shut itself down.
