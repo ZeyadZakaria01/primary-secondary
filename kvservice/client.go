@@ -80,22 +80,19 @@ func (client *KVClient) updateView() {
 func (client *KVClient) Get(key string) string {
 
 	// TODO: Your code here.
-
-	if client.view.Primary == "" {
-		client.updateView()
-	}
+	DPrintf("Client %v: Getting key %v\n", client.id, key)
 
 	args := &GetArgs{}
 	args.Key = key
-	args.Id = client.id
-	args.Seq = strconv.Itoa(int(nrand()))
-	var reply GetReply
+	args.TrackerKey = TrackerKey{client.id, strconv.Itoa(int(nrand()))}
+	args.IsClient = true
 
-	for !call(client.view.Primary, "KVServer.Get", args, &reply) || reply.Err != OK { // FIXME: check if this is correct
+	var reply GetReply
+	for !call(client.view.Primary, "KVServer.Get", args, &reply) || reply.Err != OK { //FIXME:
 		time.Sleep(sysmonitor.PingInterval)
 		client.updateView()
+		DPrintf("Client %v: Retrying to connect to Primary\n", client.id)
 	}
-
 	return reply.Value
 }
 
@@ -105,22 +102,21 @@ func (client *KVClient) Get(key string) string {
 func (client *KVClient) PutAux(key string, value string, dohash bool) string {
 
 	// TODO: Your code here.
-
-	if client.view.Primary == "" {
-		client.updateView()
-	}
+	DPrintf("Client %v: Putting key %v value %v\n", client.id, key, value)
 
 	args := &PutArgs{}
 	args.Key = key
 	args.Value = value
 	args.DoHash = dohash
-	args.Id = client.id
-	args.Seq = strconv.Itoa(int(nrand()))
+	args.TrackerKey = TrackerKey{client.id, strconv.Itoa(int(nrand()))}
+	args.IsClient = true
+
 	var reply PutReply
 
-	for !call(client.view.Primary, "KVServer.Put", args, &reply) || reply.Err != OK { // FIXME: check if this is correct
+	for !call(client.view.Primary, "KVServer.Put", args, &reply) || reply.Err != OK { //FIXME:
 		time.Sleep(sysmonitor.PingInterval)
 		client.updateView()
+		DPrintf("Client %v: Retrying to connect to Primary\n", client.id)
 	}
 
 	return reply.PreviousValue
