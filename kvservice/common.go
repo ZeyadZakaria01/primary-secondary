@@ -19,8 +19,8 @@ type PutArgs struct {
 	Value  string
 	DoHash bool // For PutHash
 	// You'll have to add definitions here.
-	Id  string
-	Seq string
+	TrackerKey TrackerKey
+	IsClient   bool
 	// Field names should start with capital letters for RPC to work.
 }
 
@@ -32,8 +32,8 @@ type PutReply struct {
 type GetArgs struct {
 	Key string
 	// You'll have to add definitions here.
-	Id  string
-	Seq string
+	TrackerKey TrackerKey
+	IsClient   bool
 }
 
 type GetReply struct {
@@ -43,13 +43,13 @@ type GetReply struct {
 
 // Add your RPC definitions here.
 // ======================================
-type Tracker struct {
+type TrackerKey struct {
+	ClientId  string
 	SeqNumber string
-	LastResp  string
 }
 type TransferArgs struct {
-	Mp  map[string]string
-	Seq map[string]Tracker
+	Mp      map[string]string
+	Tracker map[TrackerKey]string
 }
 type TransferReply struct {
 	Err Err

@@ -84,11 +84,11 @@ func (client *KVClient) Get(key string) string {
 
 	args := &GetArgs{}
 	args.Key = key
-	args.Id = client.id
-	args.Seq = strconv.Itoa(int(nrand()))
+	args.TrackerKey = TrackerKey{client.id, strconv.Itoa(int(nrand()))}
+	args.IsClient = true
 
 	var reply GetReply
-	for !call(client.view.Primary, "KVServer.Get", args, &reply) || reply.Err == ErrWrongServer { // FIXME
+	for !call(client.view.Primary, "KVServer.Get", args, &reply) || reply.Err != OK { //FIXME:
 		time.Sleep(sysmonitor.PingInterval)
 		client.updateView()
 		DPrintf("Client %v: Retrying to connect to Primary\n", client.id)
@@ -108,12 +108,12 @@ func (client *KVClient) PutAux(key string, value string, dohash bool) string {
 	args.Key = key
 	args.Value = value
 	args.DoHash = dohash
-	args.Id = client.id
-	args.Seq = strconv.Itoa(int(nrand()))
+	args.TrackerKey = TrackerKey{client.id, strconv.Itoa(int(nrand()))}
+	args.IsClient = true
 
 	var reply PutReply
 
-	for !call(client.view.Primary, "KVServer.Put", args, &reply) || reply.Err == ErrWrongServer { // FIXME
+	for !call(client.view.Primary, "KVServer.Put", args, &reply) || reply.Err != OK { //FIXME:
 		time.Sleep(sysmonitor.PingInterval)
 		client.updateView()
 		DPrintf("Client %v: Retrying to connect to Primary\n", client.id)
