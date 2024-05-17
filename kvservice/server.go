@@ -169,6 +169,12 @@ func (server *KVServer) Get(args *GetArgs, reply *GetReply) error {
 func (server *KVServer) Transfer(args *TransferArgs, reply *TransferReply) error {
 	DPrintf("Starting Transfer in %v\n", server.id)
 
+	if server.id == server.view.Primary {
+		DPrintf("Rejecting transfer request from Old Primary\n")
+		reply.Err = ErrNoKey
+		return nil
+	}
+
 	// Exclusive access to map & tracker
 	server.mu.Lock()
 	defer server.mu.Unlock()
@@ -188,8 +194,10 @@ func (server *KVServer) tick() {
 	view, err := server.monitorClnt.Ping(server.view.Viewnum)
 
 	// TODO: Your code here.
-	if err != nil {
-		log.Fatal(err)
+	for err != nil {
+		time.Sleep(sysmonitor.PingInterval)
+		view, err = server.monitorClnt.Ping(server.view.Viewnum)
+		DPrintf("Retrying to connect to sys monitor\n")
 	}
 
 	DPrintf("Starting tick in %v\n", server.id)
